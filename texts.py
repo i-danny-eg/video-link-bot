@@ -113,13 +113,11 @@ def reason(key: str, lang: str = "en") -> str:
     return table.get(lang) or table.get("en") or key
 
 
-def failure_summary(failures: list[tuple[str, str]], lang: str = "en") -> str:
-    sent = "" if not failures else ""
-    lines = []
-    for url, key in failures[:5]:
-        lines.append(f"• {url} — {reason(key, lang)}")
+def failure_summary(failures: list[tuple[str, str]], lang: str = "en",
+                    sent: int = 0) -> str:
+    lines = [f"• {url} — {reason(key, lang)}" for url, key in failures[:5]]
     head_key = "summary_head" if sent else "summary_head_none"
-    head = t(head_key, lang, sent=len(failures))
+    head = t(head_key, lang, sent=sent)
     return head + "\n" + "\n".join(lines)
 
 

@@ -424,3 +424,7 @@ class FailureSummary(unittest.TestCase):
         self.assertIn("too big for Telegram", text)
         self.assertIn("can't open that link", text)
         self.assertIn("https://a", text)
+
+    def test_counts_what_was_sent(self):
+        text = texts.failure_summary([("https://a", "too_large")], "en", sent=2)
+        self.assertIn("Sent 2", text)

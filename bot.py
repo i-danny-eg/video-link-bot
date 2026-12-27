@@ -400,7 +400,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                 await _edit(status, _single_failure_text(failures[0], lang))
             else:
                 await _edit(status, texts.failure_summary(
-                    [(u, k) for u, k, _ in failures], lang))
+                    [(u, k) for u, k, _ in failures], lang, sent=sent))
         else:
             try:
                 await status.delete()
