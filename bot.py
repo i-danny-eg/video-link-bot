@@ -9,6 +9,7 @@ Only TELEGRAM_BOT_TOKEN is required to start.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -302,7 +303,10 @@ async def run_webhook_mode(app: Application, base_url: str) -> None:
     await app.initialize()
     await app.start()
     me = await app.bot.get_me()
-    secret = os.environ.get("WEBHOOK_SECRET") or secrets.token_urlsafe(24)
+    # A secret that survives restarts: a random one per start breaks every
+    # update Telegram already queued, so derive it from the token instead.
+    secret = (os.environ.get("WEBHOOK_SECRET")
+              or hashlib.sha256(app.bot.token.encode()).hexdigest()[:32])
     hook_path = "/webhook"
     public = base_url.rstrip("/") + hook_path
     await app.bot.set_webhook(
