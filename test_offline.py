@@ -281,7 +281,12 @@ class HandlerCase(unittest.TestCase):
     def test_unsupported_site_message(self):
         with mock.patch.object(media, "download", side_effect=media.UnsupportedSite("x")):
             self.run_handler()
-        self.assertIn("don't support that site", self.edits())
+        self.assertIn("can't open that link", self.edits())
+
+    def test_photo_post_message(self):
+        with mock.patch.object(media, "download", side_effect=media.NotAVideo("x")):
+            self.run_handler()
+        self.assertIn("photo post", self.edits())
 
     def test_blocked_site_message(self):
         with mock.patch.object(media, "download", side_effect=media.BlockedBySite("x")):
