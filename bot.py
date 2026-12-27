@@ -31,6 +31,7 @@ from telegram.ext import (
     filters,
 )
 
+import api
 import media
 import prefs
 import texts
@@ -436,6 +437,7 @@ async def waiting_mode() -> None:
     routes = web.Application()
     routes.router.add_get("/", health)
     routes.router.add_get("/healthz", health)
+    api.register(routes)
     runner = web.AppRunner(routes)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
@@ -475,6 +477,7 @@ async def run_webhook_mode(app: Application, base_url: str) -> None:
     routes.router.add_post(hook_path, hook)
     routes.router.add_get("/", health)
     routes.router.add_get("/healthz", health)
+    api.register(routes)
     runner = web.AppRunner(routes)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()

@@ -428,3 +428,41 @@ class FailureSummary(unittest.TestCase):
     def test_counts_what_was_sent(self):
         text = texts.failure_summary([("https://a", "too_large")], "en", sent=2)
         self.assertIn("Sent 2", text)
+
+
+class ApiAuth(unittest.TestCase):
+    def setUp(self):
+        os.environ.pop("API_KEY", None)
+        import api as apimod
+        self.api = apimod
+        apimod._hits.clear()
+
+    def tearDown(self):
+        os.environ.pop("API_KEY", None)
+
+    def test_off_without_a_key(self):
+        self.assertFalse(self.api.enabled())
+
+    def test_key_switches_it_on(self):
+        os.environ["API_KEY"] = "secret-key"
+        self.assertTrue(self.api.enabled())
+
+    def test_rate_limit_blocks_after_the_allowance(self):
+        os.environ["API_KEY"] = "k"
+        for _ in range(self.api.RATE_PER_MIN):
+            self.assertTrue(self.api._rate_ok("1.2.3.4"))
+        self.assertFalse(self.api._rate_ok("1.2.3.4"))
+
+    def test_rate_limit_is_per_client(self):
+        os.environ["API_KEY"] = "k"
+        for _ in range(self.api.RATE_PER_MIN):
+            self.api._rate_ok("1.2.3.4")
+        self.assertTrue(self.api._rate_ok("5.6.7.8"))
+
+    def test_wrong_key_is_rejected(self):
+        os.environ["API_KEY"] = "right"
+        request = MagicMock()
+        request.headers = {"X-API-Key": "wrong"}
+        self.assertFalse(self.api._authorised(request))
+        request.headers = {"X-API-Key": "right"}
+        self.assertTrue(self.api._authorised(request))
