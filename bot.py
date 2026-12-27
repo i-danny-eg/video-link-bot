@@ -91,8 +91,13 @@ def addressed_to_bot(message, username: str | None) -> bool:
     return handle in text.lower()
 
 
+LANG_OVERRIDE: dict[int, str] = {}
+
+
 def lang_of(update: Update) -> str:
     user = update.effective_user
+    if user is not None and user.id in LANG_OVERRIDE:
+        return LANG_OVERRIDE[user.id]
     code = (user.language_code or "") if user else ""
     return "ar" if code.lower().startswith("ar") else "en"
 
@@ -189,6 +194,16 @@ async def on_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await message.reply_text(texts.t("help", lang_of(update)))
 
 
+async def on_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    user = update.effective_user
+    if message is None or user is None:
+        return
+    new = "en" if lang_of(update) == "ar" else "ar"
+    LANG_OVERRIDE[user.id] = new
+    await message.reply_text(texts.t("lang_set", new))
+
+
 async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.effective_message
     if message is None or not _first_time(update):
@@ -250,6 +265,8 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
                                         size=texts.human_size(exc.size_bytes), cap=cap))
         else:
             await _edit(status, texts.t("too_large_unknown", lang, cap=cap))
+    except media.NotAVideo:
+        await _edit(status, texts.t("not_video", lang))
     except media.BlockedBySite:
         await _edit(status, texts.t("blocked", lang))
     except media.UnsupportedSite:
@@ -274,6 +291,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 def build_application(bot_token: str) -> Application:
     app = Application.builder().token(bot_token).concurrent_updates(True).build()
     app.add_handler(CommandHandler(["start", "help"], on_help))
+    app.add_handler(CommandHandler("lang", on_lang))
     app.add_handler(
         MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, on_message)
     )
@@ -351,6 +369,9 @@ def main() -> None:
         level=os.environ.get("LOG_LEVEL", "INFO"),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # httpx logs full request URLs, which contain the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     bot_token = token()
     if not bot_token:
         log.error("TELEGRAM_BOT_TOKEN is not set: staying up and waiting for it.")
