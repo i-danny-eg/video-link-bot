@@ -6,16 +6,17 @@ SIZE_CAP_MB = 50
 _STRINGS = {
     "help": {
         "en": (
-            "Send me a video link and I'll send the video back.\n"
-            "Works with YouTube, TikTok, Instagram, X, Facebook and most other sites.\n\n"
-            f"Limit: videos up to {SIZE_CAP_MB} MB."
+            "Send me a video link and I'll send the video back, ready to save or forward.\n"
+            f"Limit: videos up to {SIZE_CAP_MB} MB.\n\n"
+            "Commands: /help · /lang"
         ),
         "ar": (
-            "ابعتلي لينك فيديو وأنا أرجّعهولك.\n"
-            "بيشتغل مع يوتيوب، تيك توك، إنستجرام، X، فيسبوك ومعظم المواقع التانية.\n\n"
-            f"الحد الأقصى: {SIZE_CAP_MB} ميجا."
+            "ابعتلي لينك فيديو وأنا أرجّعهولك جاهز للتحميل أو التحويل.\n"
+            f"الحد الأقصى: {SIZE_CAP_MB} ميجا.\n\n"
+            "الأوامر: /help · /lang"
         ),
     },
+    "lang_set": {"en": "English it is.", "ar": "تمام، هكلّمك بالعربي."},
     "working": {"en": "Getting the video…", "ar": "بجيب الفيديو…"},
     "downloading": {"en": "Downloading… {pct}%", "ar": "بينزّل… {pct}%"},
     "uploading": {"en": "Uploading…", "ar": "بيرفع…"},
@@ -45,8 +46,14 @@ _STRINGS = {
         ),
     },
     "unsupported": {
-        "en": "I don't support that site. Try YouTube, TikTok, Instagram, X or Facebook.",
-        "ar": "الموقع ده مش مدعوم. جرّب يوتيوب، تيك توك، إنستجرام، X أو فيسبوك.",
+        "en": ("I can't open that link. Send a direct link to a video from "
+               "TikTok, Instagram, Facebook, X or YouTube."),
+        "ar": ("مش قادر أفتح اللينك ده. ابعت لينك فيديو مباشر من تيك توك، "
+               "إنستجرام، فيسبوك، X أو يوتيوب."),
+    },
+    "not_video": {
+        "en": "That link is a photo post, not a video, so there's nothing to send.",
+        "ar": "اللينك ده منشور صور مش فيديو، فمفيش فيديو أبعته.",
     },
     "failed": {
         "en": "I couldn't download that one. It may be private, deleted, or blocked.",
