@@ -25,6 +25,19 @@ HEIGHTS = (720, 480, 360)
 
 VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".m4v")
 
+# Share links people paste: they redirect to the real post, and yt-dlp only
+# recognises the destination, so we resolve them before deciding anything.
+SHORT_HOSTS = {
+    "vt.tiktok.com", "vm.tiktok.com", "m.tiktok.com",
+    "youtu.be", "music.youtube.com",
+    "fb.watch", "fb.me", "m.facebook.com", "mbasic.facebook.com",
+    "instagr.am", "ig.me",
+    "t.co", "x.com", "twitter.com",
+    "vimeo.com", "dai.ly",
+}
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+
 
 class MediaError(Exception):
     """Base class for anything that stops us handing a file back."""
@@ -38,6 +51,12 @@ class MediaError(Exception):
 
 class UnsupportedSite(MediaError):
     key = "unsupported"
+
+
+class NotAVideo(MediaError):
+    """The link resolves to something that is not a video (a photo post)."""
+
+    key = "not_video"
 
 
 class BlockedBySite(MediaError):
@@ -126,6 +145,35 @@ def _base_opts() -> dict:
     return opts
 
 
+def resolve_short(url: str, max_hops: int = 5, timeout: float = 8.0) -> str:
+    """Follow redirects on share links so we judge the real post, not the wrapper."""
+    from urllib.parse import urlparse
+
+    import urllib.request
+
+    host = (urlparse(url).netloc or "").lower().removeprefix("www.")
+    if host not in SHORT_HOSTS and "/share/" not in url and "/share?" not in url:
+        return url
+
+    class Limited(urllib.request.HTTPRedirectHandler):
+        def __init__(self) -> None:
+            self.count = 0
+
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            self.count += 1
+            if self.count > max_hops:
+                return None
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(Limited())
+    request = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            return response.geturl() or url
+    except Exception:  # noqa: BLE001 - a failed resolve just means "try the original"
+        return url
+
+
 def _map_error(exc: Exception) -> MediaError:
     text = str(exc)
     lowered = text.lower()
@@ -202,14 +250,39 @@ def format_for(height: int) -> str:
 
 # ---------------------------------------------------------------- probe / fetch
 
-def _probe(url: str) -> dict:
+def _extract(url: str, **extra) -> dict:
     opts = _base_opts()
     opts["skip_download"] = True
-    try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except Exception as exc:  # noqa: BLE001 - yt-dlp raises a wide range
-        raise _map_error(exc) from exc
+    opts.update(extra)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(url, download=False)
+
+
+def _probe(url: str) -> dict:
+    candidates = [url]
+    resolved = resolve_short(url)
+    if resolved != url:
+        candidates.append(resolved)
+    if url.endswith("/"):
+        candidates.append(url.rstrip("/"))
+    else:
+        candidates.append(url + "/")
+
+    last: Optional[MediaError] = None
+    for candidate in candidates:
+        try:
+            info = _extract(candidate)
+            break
+        except Exception as exc:  # noqa: BLE001 - yt-dlp raises a wide range
+            mapped = _map_error(exc)
+            if not isinstance(mapped, UnsupportedSite):
+                raise mapped from exc
+            if "/photo/" in candidate:
+                raise NotAVideo(candidate) from exc
+            last = mapped
+            continue
+    else:
+        raise last or UnsupportedSite("unsupported")
     if not info:
         raise FetchFailed("no info returned")
     if info.get("entries"):  # playlist or gallery: take the first entry
