@@ -88,6 +88,8 @@ class Video:
     height: Optional[int] = None
     url: str = ""
     workdir: str = ""
+    compressed: bool = False
+    kind: str = "video"
 
     def cleanup(self) -> None:
         if self.workdir:
@@ -294,7 +296,7 @@ def _probe(url: str) -> dict:
 
 
 def _fetch(url: str, workdir: str, height: int, progress: Optional[ProgressFn],
-           limit_bytes: int, estimate: Optional[int] = None) -> Video:
+           limit_bytes: Optional[int], estimate: Optional[int] = None) -> Video:
     def hook(status: dict) -> None:
         if progress is None:
             return
@@ -310,6 +312,8 @@ def _fetch(url: str, workdir: str, height: int, progress: Optional[ProgressFn],
             pass
 
     opts = _base_opts()
+    if limit_bytes:
+        opts["max_filesize"] = limit_bytes
     opts.update({
         "format": format_for(height),
         "outtmpl": os.path.join(workdir, "%(id).60s.%(ext)s"),
@@ -319,7 +323,6 @@ def _fetch(url: str, workdir: str, height: int, progress: Optional[ProgressFn],
         "concurrent_fragment_downloads": 4,
         "restrictfilenames": True,
         "windowsfilenames": True,
-        "max_filesize": limit_bytes,
         "progress_hooks": [hook],
     })
     try:
@@ -340,7 +343,7 @@ def _fetch(url: str, workdir: str, height: int, progress: Optional[ProgressFn],
         # yt-dlp skipped the download because it was over max_filesize.
         raise TooLarge(estimate, limit_bytes)
     size = os.path.getsize(path)
-    if size > limit_bytes:
+    if limit_bytes and size > limit_bytes:
         raise TooLarge(size, limit_bytes)
 
     meta = probe_file(path) or {}
@@ -396,21 +399,132 @@ def probe_file(path: str) -> Optional[dict]:
     return data or None
 
 
+# ---------------------------------------------------------------- compression
+
+def _run_ffmpeg(args: list[str], timeout: int = 300) -> bool:
+    try:
+        done = subprocess.run(args, capture_output=True, timeout=timeout, check=False)
+        return done.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def compress_to_fit(path: str, duration: Optional[int], limit_bytes: int,
+                    attempts: int = 3) -> Optional[str]:
+    """Re-encode until the file fits, or give up and say nothing fits."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    if not duration:
+        duration = (probe_file(path) or {}).get("duration")
+    if not duration or duration <= 0:
+        return None
+
+    target = path.rsplit(".", 1)[0] + "-fit.mp4"
+    budget_bits = limit_bytes * 8 * 0.90
+    for attempt in range(attempts):
+        total_kbps = int(budget_bits / duration / 1000)
+        audio_kbps = 64 if total_kbps > 400 else 48
+        video_kbps = max(total_kbps - audio_kbps, 100)
+        scale = []
+        if video_kbps < 900:
+            scale = ["-vf", "scale=-2:480"]
+        if video_kbps < 400:
+            scale = ["-vf", "scale=-2:360"]
+        ok = _run_ffmpeg([
+            ffmpeg, "-y", "-loglevel", "error", "-i", path,
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            "-b:v", f"{video_kbps}k", "-maxrate", f"{video_kbps}k",
+            "-bufsize", f"{video_kbps * 2}k",
+            *scale,
+            "-c:a", "aac", "-b:a", f"{audio_kbps}k", "-ac", "2",
+            "-movflags", "+faststart", target,
+        ])
+        if ok and os.path.exists(target) and os.path.getsize(target) <= limit_bytes:
+            return target
+        budget_bits *= 0.6
+    return None
+
+
+# ---------------------------------------------------------------- audio
+
+def download_audio(url: str, *, workdir: Optional[str] = None,
+                   progress: Optional[ProgressFn] = None,
+                   limit_bytes: int = LIMIT_BYTES) -> Video:
+    """Pull the audio track and hand back an mp3."""
+    own_dir = workdir is None
+    workdir = workdir or tempfile.mkdtemp(prefix="tgaud-")
+    try:
+        def hook(status: dict) -> None:
+            if progress and status.get("status") == "downloading":
+                total = status.get("total_bytes") or status.get("total_bytes_estimate")
+                if total:
+                    progress(min((status.get("downloaded_bytes") or 0) / total, 1.0), "downloading")
+            elif progress and status.get("status") == "finished":
+                progress(1.0, "converting")
+
+        opts = _base_opts()
+        opts.update({
+            "format": "bestaudio/best",
+            "outtmpl": os.path.join(workdir, "%(id).60s.%(ext)s"),
+            "noprogress": True,
+            "max_filesize": limit_bytes,
+            "progress_hooks": [hook],
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": "mp3",
+                "preferredquality": "192",
+            }],
+        })
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+        except Exception as exc:  # noqa: BLE001
+            raise _map_error(exc) from exc
+        if info and info.get("entries"):
+            entries = [e for e in info["entries"] if e]
+            info = entries[0] if entries else {}
+
+        mp3 = None
+        for name in os.listdir(workdir):
+            if name.lower().endswith(".mp3"):
+                mp3 = os.path.join(workdir, name)
+                break
+        if not mp3:
+            raise FetchFailed("no audio produced")
+        size = os.path.getsize(mp3)
+        if size > limit_bytes:
+            raise TooLarge(size, limit_bytes)
+        meta = probe_file(mp3) or {}
+        return Video(path=mp3, title=(info.get("title") or "audio")[:200], size=size,
+                     duration=meta.get("duration") or info.get("duration"),
+                     url=url, workdir=workdir, kind="audio")
+    except BaseException:
+        if own_dir:
+            shutil.rmtree(workdir, ignore_errors=True)
+        raise
+
+
 # ---------------------------------------------------------------- entry point
 
 def download(url: str, *, workdir: Optional[str] = None,
              progress: Optional[ProgressFn] = None,
-             limit_bytes: int = LIMIT_BYTES) -> Video:
-    """Download `url`, stepping down quality until the file fits the limit."""
+             limit_bytes: int = LIMIT_BYTES,
+             allow_compress: bool = True,
+             max_height: Optional[int] = None) -> Video:
+    """Download `url`, stepping down quality, then compressing, until it fits."""
     own_dir = workdir is None
     workdir = workdir or tempfile.mkdtemp(prefix="tgvid-")
     try:
+        heights = tuple(h for h in HEIGHTS if not max_height or h <= max_height)
+        if not heights:
+            heights = (int(max_height),)
         info = _probe(url)
-        estimates = {h: _estimate(info, h) for h in HEIGHTS}
+        estimates = {h: _estimate(info, h) for h in heights}
         known = {h: e for h, e in estimates.items() if e}
         if known and all(e > limit_bytes for e in known.values()):
             raise TooLarge(min(known.values()), limit_bytes)
-        ladder = [h for h in HEIGHTS if not known.get(h) or known[h] <= limit_bytes]
+        ladder = [h for h in heights if not known.get(h) or known[h] <= limit_bytes]
 
         last: Optional[MediaError] = None
         for height in ladder:
@@ -419,7 +533,25 @@ def download(url: str, *, workdir: Optional[str] = None,
             except TooLarge as exc:
                 last = exc
                 continue
-        raise last or TooLarge(None, limit_bytes)
+
+        if not allow_compress:
+            raise last or TooLarge(None, limit_bytes)
+
+        # Nothing under the cap on its own: take the smallest version and re-encode it.
+        raw = _fetch(url, workdir, heights[-1], progress, None, None)
+        if raw.size <= limit_bytes:
+            return raw
+        fitted = compress_to_fit(raw.path, raw.duration, limit_bytes)
+        if not fitted:
+            raise TooLarge(raw.size, limit_bytes)
+        raw.path = fitted
+        raw.size = os.path.getsize(fitted)
+        raw.compressed = True
+        meta = probe_file(fitted) or {}
+        raw.width = meta.get("width") or raw.width
+        raw.height = meta.get("height") or raw.height
+        raw.duration = meta.get("duration") or raw.duration
+        return raw
     except BaseException:
         if own_dir:
             shutil.rmtree(workdir, ignore_errors=True)

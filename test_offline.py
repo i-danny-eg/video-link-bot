@@ -15,6 +15,7 @@ from telegram.constants import ChatType  # noqa: E402
 
 import bot as botmod  # noqa: E402
 import media  # noqa: E402
+import prefs  # noqa: E402
 import texts  # noqa: E402
 
 LIMIT = 49 * 1024 * 1024
@@ -322,3 +323,104 @@ class HandlerCase(unittest.TestCase):
             self.run_handler()
         dl.assert_not_called()
         self.msg.reply_text.assert_not_awaited()
+
+
+class MultiLink(unittest.TestCase):
+    def test_several_links_in_order_without_repeats(self):
+        msg = FakeMessage("a https://youtu.be/one b https://youtu.be/two https://youtu.be/one")
+        self.assertEqual(botmod.extract_urls(msg), ["https://youtu.be/one", "https://youtu.be/two"])
+
+    def test_trailing_punctuation_is_stripped(self):
+        msg = FakeMessage("watch https://youtu.be/abc, ok")
+        self.assertEqual(botmod.extract_urls(msg), ["https://youtu.be/abc"])
+
+    def test_cap_on_links(self):
+        msg = FakeMessage(" ".join(f"https://youtu.be/{i}" for i in range(9)))
+        self.assertLessEqual(len(botmod.extract_urls(msg)), botmod.MAX_LINKS)
+
+
+class GroupDedupe(unittest.TestCase):
+    def setUp(self):
+        botmod._GROUP_SEEN.clear()
+
+    def test_same_link_twice_is_duplicate(self):
+        self.assertFalse(botmod._group_duplicate(-100, "https://youtu.be/x"))
+        self.assertTrue(botmod._group_duplicate(-100, "https://youtu.be/x"))
+
+    def test_different_chats_are_independent(self):
+        self.assertFalse(botmod._group_duplicate(-100, "https://youtu.be/x"))
+        self.assertFalse(botmod._group_duplicate(-200, "https://youtu.be/x"))
+
+
+class Compression(unittest.TestCase):
+    def test_compressed_file_gets_new_dimensions(self):
+        workdir = tempfile.mkdtemp(prefix="tgvid-c-")
+        path = os.path.join(workdir, "v.mp4")
+        open(path, "wb").write(b"x" * 100)
+
+        def fake_fetch(url, workdir, height, progress, limit, estimate=None):
+            if limit is not None:
+                raise media.TooLarge(2_000_000, limit)
+            return media.Video(path=path, title="t", size=2_000_000, duration=20,
+                               width=1080, height=1920, workdir=workdir)
+
+        fitted = os.path.join(workdir, "v-fit.mp4")
+        open(fitted, "wb").write(b"y" * 50)
+        with mock.patch.object(media, "_probe", return_value={"duration": 20, "formats": []}), \
+                mock.patch.object(media, "_fetch", side_effect=fake_fetch), \
+                mock.patch.object(media, "compress_to_fit", return_value=fitted), \
+                mock.patch.object(media, "probe_file", return_value={"width": 202, "height": 360}):
+            video = media.download("https://example.com/v", limit_bytes=1000)
+        self.assertTrue(video.compressed)
+        self.assertEqual((video.width, video.height), (202, 360))
+        self.assertEqual(video.size, 50)
+        video.cleanup()
+
+    def test_no_compression_possible_reports_too_large(self):
+        def fake_fetch(url, workdir, height, progress, limit, estimate=None):
+            if limit is not None:
+                raise media.TooLarge(9_000_000, limit)
+            return media.Video(path="/tmp/none.mp4", title="t", size=9_000_000,
+                               duration=20, workdir="")
+
+        with mock.patch.object(media, "_probe", return_value={"duration": 20, "formats": []}), \
+                mock.patch.object(media, "_fetch", side_effect=fake_fetch), \
+                mock.patch.object(media, "compress_to_fit", return_value=None):
+            with self.assertRaises(media.TooLarge):
+                media.download("https://example.com/v", limit_bytes=1000)
+
+
+class Formats(unittest.TestCase):
+    def setUp(self):
+        botmod.GATE = botmod.Gate()
+        prefs.set_pref(4242, format="video", quality="720")
+
+    def test_keyboard_marks_current_choice(self):
+        kb = botmod._format_keyboard({"format": "audio", "quality": "720"})
+        labels = [b.text for row in kb.inline_keyboard for b in row]
+        self.assertIn("• Audio (mp3)", labels)
+
+    def test_format_button_saves_preference(self):
+        query = MagicMock()
+        query.data = "fmt:audio:720"
+        query.from_user = type("U", (), {"id": 4242, "language_code": "en"})()
+        query.answer = AsyncMock()
+        query.message = MagicMock()
+        query.message.edit_text = AsyncMock()
+        update = MagicMock()
+        update.callback_query = query
+        asyncio.run(botmod.on_format_button(update, MagicMock()))
+        self.assertEqual(prefs.get(4242)["format"], "audio")
+
+    def test_describe_format(self):
+        self.assertEqual(texts.describe_format({"format": "audio"}, "en"), "audio (mp3)")
+        self.assertEqual(texts.describe_format({"format": "video", "quality": "480"}, "en"),
+                         "video 480p")
+
+
+class FailureSummary(unittest.TestCase):
+    def test_lists_reasons_for_each_link(self):
+        text = texts.failure_summary([("https://a", "too_large"), ("https://b", "unsupported")], "en")
+        self.assertIn("too big for Telegram", text)
+        self.assertIn("can't open that link", text)
+        self.assertIn("https://a", text)
