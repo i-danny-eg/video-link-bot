@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: video-link-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: MAX_CONCURRENT
+        value: "2"
