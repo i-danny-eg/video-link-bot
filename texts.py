@@ -7,12 +7,12 @@ _STRINGS = {
     "help": {
         "en": (
             "Send me a video link and I'll send the video back, ready to save or forward.\n"
-            f"Limit: videos up to {SIZE_CAP_MB} MB.\n\n"
+            f"Limit: videos up to {SIZE_CAP_MB} MB. Works in Arabic and English.\n\n"
             "Commands: /help · /lang"
         ),
         "ar": (
             "ابعتلي لينك فيديو وأنا أرجّعهولك جاهز للتحميل أو التحويل.\n"
-            f"الحد الأقصى: {SIZE_CAP_MB} ميجا.\n\n"
+            f"الحد الأقصى: {SIZE_CAP_MB} ميجا. بيشتغل بالعربي والإنجليزي.\n\n"
             "الأوامر: /help · /lang"
         ),
     },
@@ -46,10 +46,8 @@ _STRINGS = {
         ),
     },
     "unsupported": {
-        "en": ("I can't open that link. Send a direct link to a video from "
-               "TikTok, Instagram, Facebook, X or YouTube."),
-        "ar": ("مش قادر أفتح اللينك ده. ابعت لينك فيديو مباشر من تيك توك، "
-               "إنستجرام، فيسبوك، X أو يوتيوب."),
+        "en": "I can't open that link. Send a direct link to a video post instead.",
+        "ar": "مش قادر أفتح اللينك ده. ابعت لينك فيديو مباشر بدل منه.",
     },
     "not_video": {
         "en": "That link is a photo post, not a video, so there's nothing to send.",
